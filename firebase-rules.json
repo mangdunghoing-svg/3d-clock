@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "lb": {
+      ".read": true,
+      "$season": {
+        "$board": {
+          ".indexOn": ["score"],
+          "$uid": {
+            ".write": "!data.exists() || newData.child('score').val() >= data.child('score').val()",
+            ".validate": "newData.hasChildren(['name','score','t']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 12 && newData.child('score').isNumber() && newData.child('score').val() >= 0 && newData.child('score').val() <= 100000 && newData.child('t').val() == now"
+          }
+        }
+      }
+    }
+  }
+}
