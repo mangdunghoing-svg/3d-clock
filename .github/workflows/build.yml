@@ -1,0 +1,122 @@
+name: 3D Clock
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  # 1) 시계 사이트를 GitHub Pages에 올린다 (ClockSite*.zip)
+  site:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unzip site
+        run: |
+          mkdir -p _site
+          for z in ClockSite*.zip; do
+            if [ -f "$z" ]; then echo "$(git log -1 --format=%ct -- "$z") $z"; fi
+          done | sort -n | cut -d' ' -f2- > order.txt
+          echo "== 푸는 순서 (나중에 올린 게 이김) =="; cat order.txt
+          while IFS= read -r z; do unzip -o -q "$z" -d _site; done < order.txt
+          if [ ! -f _site/index.html ]; then echo "ClockSite.zip 을 아직 안 올렸어요"; exit 1; fi
+          echo "음악 파일 수: $(ls _site/music | wc -l)"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  # 2) 앱(APK)을 만든다 — ClockApp*.zip 이 바뀌었을 때만
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Need build?
+        run: |
+          GO=0
+          BEFORE="${{ github.event.before }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then GO=1
+          elif [ -z "$(git tag -l 'app-*')" ]; then GO=1
+          elif [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then GO=1
+          else
+            CH=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+            if grep -Eq 'ClockApp.*\.zip|\.github/workflows/|site-url\.txt' <<< "$CH"; then GO=1; fi
+          fi
+          echo "GO=$GO" >> "$GITHUB_ENV"
+          [ "$GO" = 1 ] && echo "앱을 새로 만들어요" || echo "앱은 그대로 둬요 (사이트만 업데이트)"
+
+      - name: Find project
+        if: env.GO == '1'
+        run: |
+          Z=$(for z in ClockApp*.zip; do if [ -f "$z" ]; then echo "$(git log -1 --format=%ct -- "$z") $z"; fi; done | sort -n | tail -n 1 | cut -d' ' -f2-)
+          if [ -z "$Z" ]; then echo "ClockApp.zip 을 아직 안 올렸어요"; exit 1; fi
+          echo "사용할 zip: $Z"
+          mkdir -p /tmp/app && unzip -o -q "$Z" -d /tmp/app
+          F=$(find /tmp/app -name settings.gradle | head -n 1)
+          echo "PROJ=$(dirname "$F")" >> "$GITHUB_ENV"
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO="${{ github.event.repository.name }}"
+          if [ -f site-url.txt ] && [ -n "$(tr -d '[:space:]' < site-url.txt)" ]; then
+            URL=$(tr -d '[:space:]' < site-url.txt)
+          elif [ "$(echo "$REPO" | tr '[:upper:]' '[:lower:]')" = "$OWNER.github.io" ]; then
+            URL="https://$OWNER.github.io/"
+          else
+            URL="https://$OWNER.github.io/$REPO/"
+          fi
+          echo "SITE_URL=$URL" >> "$GITHUB_ENV"
+          echo "앱이 열 사이트 주소: $URL"
+
+      - uses: actions/setup-java@v4
+        if: env.GO == '1'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: env.GO == '1'
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        if: env.GO == '1'
+        run: cd "$PROJ" && gradle assembleDebug --no-daemon --stacktrace -PsiteUrl="$SITE_URL"
+
+      - name: Rename APK
+        if: env.GO == '1'
+        run: cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" 3D-Clock.apk
+
+      - uses: actions/upload-artifact@v4
+        if: env.GO == '1'
+        with:
+          name: 3D-Clock-apk
+          path: 3D-Clock.apk
+
+      - name: Release
+        if: env.GO == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-${{ github.run_number }}
+          name: 3D 시계 앱 ${{ github.run_number }}
+          body: "사이트 주소: ${{ env.SITE_URL }}"
+          files: 3D-Clock.apk
