@@ -44,7 +44,7 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v4
 
-  # 2) 앱(APK)을 만든다 — ClockApp*.zip 이 바뀌었을 때만
+  # 2) 앱(APK)을 만든다 — ClockApp*.zip 이 바뀌었을 때만 (일반판 + DEV판)
   app:
     runs-on: ubuntu-latest
     steps:
@@ -100,17 +100,21 @@ jobs:
 
       - name: Build APK
         if: env.GO == '1'
-        run: cd "$PROJ" && gradle assembleDebug --no-daemon --stacktrace -PsiteUrl="$SITE_URL"
+        run: cd "$PROJ" && gradle assembleNormalDebug assembleDevDebug --no-daemon --stacktrace -PsiteUrl="$SITE_URL"
 
       - name: Rename APK
         if: env.GO == '1'
-        run: cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" 3D-Clock.apk
+        run: |
+          cp "$PROJ/app/build/outputs/apk/normal/debug/app-normal-debug.apk" 3D-Clock.apk
+          cp "$PROJ/app/build/outputs/apk/dev/debug/app-dev-debug.apk" 3D-Clock-DEV.apk
 
       - uses: actions/upload-artifact@v4
         if: env.GO == '1'
         with:
           name: 3D-Clock-apk
-          path: 3D-Clock.apk
+          path: |
+            3D-Clock.apk
+            3D-Clock-DEV.apk
 
       - name: Release
         if: env.GO == '1'
@@ -118,5 +122,7 @@ jobs:
         with:
           tag_name: app-${{ github.run_number }}
           name: 3D 시계 앱 ${{ github.run_number }}
-          body: "사이트 주소: ${{ env.SITE_URL }}"
-          files: 3D-Clock.apk
+          body: "사이트 주소: ${{ env.SITE_URL }}\n\n- 3D-Clock.apk: 일반 시계 앱\n- 3D-Clock-DEV.apk: 개발자 앱 (대시보드·통계·추천 알림)"
+          files: |
+            3D-Clock.apk
+            3D-Clock-DEV.apk
